@@ -1051,3 +1051,64 @@ it.effect("repeated imports reach linked-worktree sessions behind the scan budge
     expect(oldest.worktreePath).toBe(worktree);
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(persistence, NodeServices.layer))),
 );
+
+const piSessionFile = "/home/user/.pi/agent/sessions/--work-project--/2026-10-06_x.jsonl";
+const piThreadId = ThreadId.make("import:pi:01a11197-d16e-73e2-806a-55ad1649307d");
+
+function piCandidate() {
+  const providerInstanceId = ProviderInstanceId.make("pi");
+  const providerSessionId = "01a11197-d16e-73e2-806a-55ad1649307d";
+  return {
+    _tag: "Importable" as const,
+    worktree: null,
+    source: {
+      provider: "pi" as const,
+      providerInstanceId,
+      providerSessionId,
+      filePath: piSessionFile,
+      size: 100,
+      mtimeMs: 2,
+      device: 3,
+      inode: 4,
+      birthtimeMs: 1,
+    },
+    thread: {
+      source: "pi" as const,
+      providerInstanceId,
+      providerSessionId,
+      title: "BOL-1 INVESTIGATE: Broken deck",
+      model: null,
+      omittedMessageCount: 0,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      messages: [
+        { role: "user" as const, text: "Investigate", createdAt: timestamp },
+        { role: "assistant" as const, text: "Found it", createdAt: timestamp },
+      ],
+      leafEntryId: "a2",
+    },
+  } satisfies AgentSessionScanner.AgentSessionRecentThread;
+}
+
+it.effect("imports a Pi session bound to its session file, with the import head", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+    const source = piCandidate();
+    const threadId = piThreadId;
+    // The shared helpers are typed for Codex/Claude candidates; the Pi shape is the same.
+    const importer = yield* makeImporter([source] as never);
+
+    expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
+    const records = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+    expect(records.thread.title).toBe("BOL-1 INVESTIGATE: Broken deck");
+    expect(records.providerThreads[0]).toMatchObject({
+      driver: "pi",
+      nativeThreadRef: { driver: "pi", nativeId: piSessionFile, strength: "strong" },
+      nativeConversationHeadRef: { driver: "pi", nativeId: "a2", strength: "strong" },
+    });
+    expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }))).toMatchObject({
+      resumeCursor: { threadId: piSessionFile },
+    });
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);

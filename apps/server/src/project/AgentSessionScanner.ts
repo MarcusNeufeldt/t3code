@@ -228,6 +228,8 @@ export interface AgentSessionThread {
   readonly updatedAt: string;
   readonly messages: ReadonlyArray<AgentSessionThreadMessage>;
   readonly omittedMessageCount: number;
+  /** Pi: the newest session entry, which the imported branch ends at (PiSessionCatchUp's head). */
+  readonly leafEntryId?: string;
 }
 
 export type AgentSessionRecentThread =
@@ -512,6 +514,9 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
   return line.slice(0, splitsSurrogatePair(line, 100) ? 99 : 100).trim() || undefined;
 }
 
+/** Pi launches subagents with this prompt prefix; they are not user sessions. */
+const PI_SUBAGENT_PROMPT_PREFIX = "Parent agent:";
+
 // Pi keeps abandoned branches in the file; its active branch runs from the last entry to the root.
 function activePiBranch(
   records: ReadonlyArray<DecodedTranscriptRecord>,
@@ -792,6 +797,9 @@ function parseAgentSessionRecords(
   ) {
     return null;
   }
+  if (input.source === "pi" && firstUserMessage.text.startsWith(PI_SUBAGENT_PROMPT_PREFIX)) return null;
+  const piLeafEntryId =
+    input.source === "pi" ? records.filter((record) => record.type !== "session").at(-1)?.id : undefined;
   const firstUserMessageRetained = messages.includes(firstUserMessage);
   const { codexResponseUser: _codexResponseUser, ...visibleFirstUserMessage } = firstUserMessage;
   const retainedMessages = firstUserMessageRetained
@@ -809,6 +817,7 @@ function parseAgentSessionRecords(
     updatedAt: fallbackTimestamp,
     messages: retainedMessages,
     omittedMessageCount: conversationMessageCount + droppedMessageCount - retainedMessages.length,
+    ...(piLeafEntryId === undefined ? {} : { leafEntryId: piLeafEntryId }),
   };
 }
 
