@@ -3520,15 +3520,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
                         );
-                        const isCard =
-                          section === "active" || section === "pinned" || section === "working";
+                        // devbox: every row outside a project folder is the compact 36px
+                        // row. The slim row carries the provider badge, live status label
+                        // and snooze control the card used to add.
                         const rowVariant = folderRow
                           ? folderRowsMultiline
                             ? "folder-multiline"
                             : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                          : "slim";
                         return (
                           <SortableThreadRow
                             key={threadKey}
