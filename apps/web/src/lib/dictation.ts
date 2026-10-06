@@ -2,7 +2,7 @@ import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAu
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 
 /** Server route that turns a recorded clip into text (see apps/server/src/transcribe). */
-export const DICTATION_ROUTE_PATH = "/api/transcribe";
+const DICTATION_ROUTE_PATH = "/api/transcribe";
 
 const RECORDER_MIME_TYPES = [
   "audio/webm;codecs=opus",
@@ -25,6 +25,37 @@ export function isDictationSupported(): boolean {
   );
 }
 
+/**
+ * Raw-ish capture for speech-to-text: browser echo cancellation, noise
+ * suppression and gain control tend to smear consonants the model needs.
+ */
+export const DICTATION_AUDIO_CONSTRAINTS: MediaStreamConstraints = {
+  audio: {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    channelCount: 1,
+  },
+};
+
+/**
+ * Opens the microphone with {@link DICTATION_AUDIO_CONSTRAINTS}, retrying with
+ * `{ audio: true }` when the browser rejects those constraints. A denied
+ * permission is rethrown as is, so the user is not prompted twice.
+ */
+export async function openDictationMicrophone(
+  getUserMedia: (constraints: MediaStreamConstraints) => Promise<MediaStream> = (constraints) =>
+    navigator.mediaDevices.getUserMedia(constraints),
+): Promise<MediaStream> {
+  try {
+    return await getUserMedia(DICTATION_AUDIO_CONSTRAINTS);
+  } catch (error) {
+    const name = error instanceof DOMException ? error.name : "";
+    if (name === "NotAllowedError" || name === "SecurityError") throw error;
+    return await getUserMedia({ audio: true });
+  }
+}
+
 /** First container the browser can record; Safari/iOS lands on audio/mp4. */
 export function pickRecorderMimeType(
   isTypeSupported: (mimeType: string) => boolean = (mimeType) =>
@@ -39,7 +70,7 @@ export function pickRecorderMimeType(
   });
 }
 
-export function dictationFileName(mimeType: string | undefined): string {
+function dictationFileName(mimeType: string | undefined): string {
   const base = (mimeType ?? "").split(";", 1)[0]?.trim().toLowerCase();
   if (base === "audio/mp4") return "voice.m4a";
   if (base === "audio/ogg") return "voice.ogg";
