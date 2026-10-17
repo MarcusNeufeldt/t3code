@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isPiThread, openThreadInTerminal } from "../devboxTerminal";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
@@ -148,6 +149,7 @@ export function useThreadActionMenu(input: {
       isRegeneratingTitle,
       isRunning: !threadRuntimeCanArchive(thread.runtime),
       hasCompletedRun: thread.latestRun?.completedAt != null,
+      canOpenInTerminal: isPiThread(thread),
       supports,
       snoozePresets,
       canShareWithGuest,
@@ -195,6 +197,9 @@ export function useThreadActionMenu(input: {
         }
       };
       switch (action) {
+        case "open-in-terminal":
+          void openThreadInTerminal(thread.id);
+          return;
         case "find":
           onFind?.(threadRef);
           return;
