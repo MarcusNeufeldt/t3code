@@ -51,6 +51,7 @@ import {
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { EMPTY_PI_MODEL_CAPABILITIES, piModelCapabilities } from "./modelCapabilities.ts";
 import {
+  hasPiExtensionCommand,
   parsePiDiscoveredCommands,
   withPiBuiltinSlashCommands,
   type PiDiscoveredCommands,
@@ -113,7 +114,7 @@ const PI_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   xai: "xAI",
 };
 
-export function piProviderLabel(provider: string): string {
+function piProviderLabel(provider: string): string {
   return Object.hasOwn(PI_PROVIDER_LABELS, provider) ? PI_PROVIDER_LABELS[provider]! : provider;
 }
 
@@ -125,6 +126,7 @@ function piModelDisplayName(provider: string, name: string): string {
 function parseDiscoveredModels(
   data: unknown,
   state: unknown,
+  fastCommandAvailable = false,
 ): Result.Result<ReadonlyArray<ServerProviderModel>, PiRpcError> {
   const models = recordField(data, "models");
   if (!Array.isArray(models)) {
@@ -165,6 +167,7 @@ function parseDiscoveredModels(
         provider === activeProvider && id === activeModelId
           ? recordString(state, "thinkingLevel")
           : undefined,
+        fastCommandAvailable,
       ),
     });
   }
@@ -301,7 +304,9 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         readPiInventory(piSettings, environment, [...launchArgs, "--no-approve"], timeoutMs, cwd),
     ),
   );
-  const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
+  const discoveredModels = yield* Effect.fromResult(
+    parseDiscoveredModels(modelsData, stateData, hasPiExtensionCommand(commandsData, "fast")),
+  );
   const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
   const textGenerationModelSlugs = yield* Fiber.join(textGenerationModelSlugsFiber);
   // Pi lists only models of providers it holds credentials for, including extension, virtual and

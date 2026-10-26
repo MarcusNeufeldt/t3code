@@ -35,14 +35,25 @@ export const PI_STANDARD_SERVICE_TIER = "default";
 export function piModelCapabilities(
   model: unknown,
   defaultThinkingLevel: unknown,
+  fastCommandAvailable = false,
 ): ModelCapabilities {
   const optionDescriptors = [
     thinkingDescriptor(model, defaultThinkingLevel),
     serviceTierDescriptor(model),
+    fastModeDescriptor(model, fastCommandAvailable),
   ].filter(Predicate.isNotUndefined);
   return optionDescriptors.length === 0
     ? EMPTY_PI_MODEL_CAPABILITIES
     : createModelCapabilities({ optionDescriptors });
+}
+
+// Devbox: the codex-fast extension's /fast puts OpenAI Codex requests on the priority tier.
+function fastModeDescriptor(
+  model: unknown,
+  fastCommandAvailable: boolean,
+): ProviderOptionDescriptor | undefined {
+  if (!fastCommandAvailable || recordField(model, "provider") !== "openai-codex") return undefined;
+  return { id: "fastMode", label: "Fast mode", type: "boolean" };
 }
 
 function thinkingDescriptor(

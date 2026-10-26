@@ -69,6 +69,7 @@ const piRpcProcess = (
   inventory: unknown,
   onModelRequest: Effect.Effect<void> = Effect.void,
   state: unknown = {},
+  commands: ReadonlyArray<unknown> = [],
 ) =>
   Effect.gen(function* () {
     const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -91,7 +92,7 @@ const piRpcProcess = (
             request.type === "get_available_models"
               ? inventory
               : request.type === "get_commands"
-                ? { commands: [] }
+                ? { commands }
                 : request.type === "get_state"
                   ? state
                   : {};
@@ -129,6 +130,8 @@ const piDiscoverySpawner = (
     readonly startupDialog?: boolean;
     /** What `--no-approve` lists once project-local extensions are skipped. */
     readonly declinedProjectInventory?: unknown;
+    /** What get_commands lists (extension commands such as codex-fast's /fast). */
+    readonly commands?: ReadonlyArray<unknown>;
   } = {},
 ) =>
   Effect.succeed(
@@ -163,6 +166,7 @@ const piDiscoverySpawner = (
             : inventory,
         args.includes("--no-extensions") ? onExtensionFreeModelRequest : Effect.void,
         options.state,
+        options.commands,
       );
     }),
   );
@@ -213,6 +217,30 @@ describe("PiProvider", () => {
           ["nano-gpt/unnamed-model", "nano-gpt · unnamed-model"],
         ],
       );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("offers fast mode on Codex models only when the /fast extension is loaded", () =>
+    Effect.gen(function* () {
+      const inventory = {
+        models: [
+          { provider: "openai-codex", id: "gpt-6-luna", name: "GPT-6 Luna" },
+          { provider: "xai", id: "grok-5", name: "Grok 5" },
+        ],
+      };
+      const optionIds = (fast: ReadonlyArray<unknown>, slug: string) =>
+        Effect.gen(function* () {
+          const spawner = yield* piDiscoverySpawner(inventory, inventory, Effect.void, { commands: fast });
+          const snapshot = yield* checkPiProviderStatus(settings).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+          const model = snapshot.models.find((candidate) => candidate.slug === slug);
+          return (model?.capabilities?.optionDescriptors ?? []).map((option) => option.id);
+        });
+      const withFast = [{ name: "fast", source: "extension" }];
+      assert.include(yield* optionIds(withFast, "openai-codex/gpt-6-luna"), "fastMode");
+      assert.notInclude(yield* optionIds(withFast, "xai/grok-5"), "fastMode");
+      assert.notInclude(yield* optionIds([], "openai-codex/gpt-6-luna"), "fastMode");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
