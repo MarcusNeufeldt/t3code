@@ -4258,6 +4258,27 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread?.title).toBe(prompt);
   });
 
+  it("skips Claude transcripts written through the Agent SDK", () => {
+    const line = (entrypoint: string) =>
+      JSON.stringify({
+        type: "user",
+        sessionId: "claude-session",
+        entrypoint,
+        message: { role: "user", content: "Fix authentication" },
+      });
+    const parse = (entrypoint: string) =>
+      AgentSessionScanner.parseAgentSessionTranscript({
+        contents: line(entrypoint),
+        source: "claudeAgent",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        fallbackSessionId: "fallback",
+        lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+      });
+
+    expect(parse("sdk-ts")).toBeNull();
+    expect(parse("cli")?.messages).toHaveLength(1);
+  });
+
   it.each([
     {
       name: "only an assistant reply",
@@ -4491,13 +4512,19 @@ it.layer(NodeServices.layer)("AgentSessionScanner Pi sessions", (it) => {
         workspaceRoot: homes.workspace,
       });
 
+      // A session still being written imports too (T3's Pi catch-up copies later terminal turns);
+      // the subagent session is skipped.
       expect(outcomes.map((outcome) => outcome._tag)).toEqual([
+        "Importable",
         "Importable",
         "Importable",
         "Skipped",
       ]);
-      const imported = outcomes.flatMap((outcome) =>
+      const importable = outcomes.flatMap((outcome) =>
         outcome._tag === "Importable" ? [outcome] : [],
+      );
+      const imported = ["pi-named", "pi-untitled"].map((id) =>
+        importable.find((outcome) => outcome.thread.providerSessionId === id),
       );
       expect(imported[0]?.source).toMatchObject({
         provider: "pi",

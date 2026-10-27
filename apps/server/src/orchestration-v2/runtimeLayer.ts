@@ -43,6 +43,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as PiSessionTitleCommand from "./PiSessionTitleCommand.ts";
+import * as ClaudeSessionCatchUp from "./ClaudeSessionCatchUp.ts";
 import * as PiSessionCatchUp from "./PiSessionCatchUp.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -465,6 +466,11 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionScannerProvided,
   PiSessionCatchUp.layer.pipe(
     Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerEventSink)),
+  ),
+  ClaudeSessionCatchUp.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(ProjectionStore.layer, layerEventSink, ProviderSessionRuntime.layer),
+    ),
   ),
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

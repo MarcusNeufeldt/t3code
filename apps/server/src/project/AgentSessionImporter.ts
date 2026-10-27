@@ -30,7 +30,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -74,15 +73,6 @@ class AgentSessionThreadProjectConflictError extends Schema.TaggedError<AgentSes
 ) {
   override get message(): string {
     return `Imported thread '${this.threadId}' belongs to project '${this.actualProjectId}', not '${this.expectedProjectId}'.`;
-  }
-}
-
-class AgentSessionAlreadyLinkedError extends Schema.TaggedError<AgentSessionAlreadyLinkedError>()(
-  "AgentSessionAlreadyLinkedError",
-  { filePath: Schema.String },
-) {
-  override get message(): string {
-    return `Session file '${this.filePath}' already belongs to a T3 thread.`;
   }
 }
 
@@ -215,17 +205,6 @@ const make = Effect.gen(function* () {
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
-  const sql = yield* SqlClient.SqlClient;
-  // Pi threads started in T3 store the session file as their native ref.
-  // Importing that file again would give one Pi session two T3 threads.
-  const isPiSessionFileLinked = (filePath: string) =>
-    sql<{ readonly linked: number }>`
-      SELECT 1 AS linked
-      FROM orchestration_v2_projection_provider_threads
-      WHERE provider = 'pi'
-        AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${filePath}
-      LIMIT 1
-    `.pipe(Effect.map((rows) => rows.length > 0));
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
     input: AgentSessionImportInput,
   ) {
@@ -369,14 +348,14 @@ const make = Effect.gen(function* () {
               return false;
             }
             yield* persistRuntime;
-            yield* runtimes.recordImportedTranscript({ threadId, source });
+            // The recorded size is ClaudeSessionCatchUp's read offset; it moves it.
+            if (thread.source !== "claudeAgent") {
+              yield* runtimes.recordImportedTranscript({ threadId, source });
+            }
             importedThreadIds.add(threadId);
             return null;
           }
 
-          if (thread.source === "pi" && (yield* isPiSessionFileLinked(nativeThreadId))) {
-            return yield* new AgentSessionAlreadyLinkedError({ filePath: nativeThreadId });
-          }
           const model = thread.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;
           const providerThreadId = idAllocator.derive.providerThread({
             driver,

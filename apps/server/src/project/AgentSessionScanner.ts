@@ -132,6 +132,8 @@ const TranscriptRecord = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   aiTitle: Schema.optional(Schema.String),
   customTitle: Schema.optional(Schema.String),
+  // Claude: "cli" for the terminal, "sdk-ts" when the Agent SDK drove the session.
+  entrypoint: Schema.optional(Schema.String),
   isSidechain: Schema.optional(Schema.Boolean),
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
@@ -363,6 +365,7 @@ interface ClaudeFields {
   readonly title: string | undefined;
   readonly customTitle: string | null;
   readonly model: string | undefined;
+  readonly sdk: boolean;
 }
 
 const emptyClaudeFields: ClaudeFields = {
@@ -370,6 +373,7 @@ const emptyClaudeFields: ClaudeFields = {
   title: undefined,
   customTitle: null,
   model: undefined,
+  sdk: false,
 };
 
 // Claude Code's model name for its own local errors, such as "Invalid API key".
@@ -388,6 +392,7 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
         : (claudeTitle(record.customTitle) ?? null),
     // Not a model ID that can be selected when the imported session resumes.
     model: model && model !== CLAUDE_SYNTHETIC_MODEL ? model : fields.model,
+    sdk: fields.sdk || record.entrypoint === "sdk-ts",
   };
 }
 
@@ -572,6 +577,9 @@ function parseAgentSessionRecords(
   claudeFields: ClaudeFields,
   droppedMessageCount: number,
 ): AgentSessionThread | "empty" | null {
+  // Devbox: Agent SDK transcripts are T3's own Claude threads or pi-claude-bridge
+  // copies of Pi sessions; both already have a T3 thread.
+  if (input.source === "claudeAgent" && claudeFields.sdk) return null;
   const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(input.lastActiveAtMs));
   // Claude filenames are session IDs. Codex rollout filenames include extra
   // timestamp text, so only transcript metadata can provide a resumable ID.
@@ -799,7 +807,9 @@ function parseAgentSessionRecords(
   }
   if (input.source === "pi" && firstUserMessage.text.startsWith(PI_SUBAGENT_PROMPT_PREFIX)) return null;
   const piLeafEntryId =
-    input.source === "pi" ? records.filter((record) => record.type !== "session").at(-1)?.id : undefined;
+    input.source === "pi"
+      ? records.filter((record) => record.type !== "session").at(-1)?.id
+      : undefined;
   const firstUserMessageRetained = messages.includes(firstUserMessage);
   const { codexResponseUser: _codexResponseUser, ...visibleFirstUserMessage } = firstUserMessage;
   const retainedMessages = firstUserMessageRetained
