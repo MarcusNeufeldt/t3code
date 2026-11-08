@@ -8,6 +8,7 @@ import { cn } from "../../lib/utils";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { Badge } from "../ui/badge";
 import { AgentQualityPanel } from "./DevboxAgentQuality";
+import { StruggleFeed } from "./DevboxStruggleFeed";
 import {
   Dialog,
   DialogDescription,
@@ -63,7 +64,7 @@ const SOURCE_LABELS: Record<string, string> = {
   "cs-monitor": "CS Monitor",
 };
 
-type OpsTab = "overview" | "code" | "infra" | "monitoring" | "quality";
+type OpsTab = "overview" | "code" | "infra" | "monitoring" | "struggles" | "stats";
 
 /** The tabs group the sources the way Marcus works: reviews and CI, hosting, watching customers. */
 const AREAS: ReadonlyArray<{ id: Exclude<OpsTab, "overview">; label: string; sources: string[] }> =
@@ -71,7 +72,8 @@ const AREAS: ReadonlyArray<{ id: Exclude<OpsTab, "overview">; label: string; sou
     { id: "code", label: "Code", sources: ["prs", "ci"] },
     { id: "infra", label: "Infra", sources: ["vercel", "supabase"] },
     { id: "monitoring", label: "Sentry", sources: ["sentry"] },
-    { id: "quality", label: "Agent quality", sources: ["struggles", "cs-monitor"] },
+    { id: "struggles", label: "Struggles", sources: ["struggles"] },
+    { id: "stats", label: "Stats", sources: ["cs-monitor"] },
   ];
 
 const STATUS_ORDER: ReadonlyArray<OpsStatus> = ["FAIL", "WARN", "UNKNOWN", "OK"];
@@ -188,7 +190,7 @@ function StatTile({ status, count }: { status: OpsStatus; count: number }) {
       <span className={cn("size-2.5 shrink-0 rounded-full", dotClass(status))} />
       <div className="flex flex-col leading-tight">
         <span className="text-2xl font-semibold tabular-nums">{count}</span>
-        <span className="text-2xs text-muted-foreground uppercase">{status}</span>
+        <span className="text-2xs text-muted-foreground">{status}</span>
       </div>
     </div>
   );
@@ -405,7 +407,8 @@ export function DevboxOpsButton() {
                   </Toggle>
                 ))}
               </ToggleGroup>
-              {activeArea?.id === "quality" ? <AgentQualityPanel onAsk={askText} /> : null}
+              {activeArea?.id === "struggles" ? <StruggleFeed onAsk={askText} /> : null}
+              {activeArea?.id === "stats" ? <AgentQualityPanel onAsk={askText} /> : null}
               {activeArea === null ? (
                 <>
                   <div className="flex flex-wrap gap-3">

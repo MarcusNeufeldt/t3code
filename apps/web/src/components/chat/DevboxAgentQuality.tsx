@@ -10,6 +10,25 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 const DEVBOX_SIGNALS_ROUTE_PATH = "/api/devbox/signals";
 const REFRESH_MS = 60_000;
 
+export interface Occurrence {
+  readonly id: string;
+  readonly turn_at: string;
+  readonly thread: string;
+  readonly customer: string | null;
+  readonly agent: string;
+  readonly struggle_key: string;
+  readonly category: string | null;
+  readonly impact: string;
+  readonly run_mode: string | null;
+  readonly outcome: string | null;
+  readonly severity: string | null;
+  readonly case_key: string | null;
+  readonly known_ticket: string | null;
+  readonly rules: string | null;
+  readonly quote: string | null;
+  readonly seen: string;
+}
+
 interface Agg {
   readonly name: string;
   readonly n30: number;
@@ -93,6 +112,8 @@ interface SignalsData {
     readonly byRunMode: ReadonlyArray<Agg>;
     readonly byOutcome: ReadonlyArray<Agg>;
     readonly rulesInTension: ReadonlyArray<Agg>;
+    /** Newest first. */
+    readonly recent: ReadonlyArray<Occurrence>;
     readonly trend: ReadonlyArray<TrendDay>;
   };
   readonly stats: {
@@ -117,7 +138,7 @@ async function fetchSignals(signal: AbortSignal): Promise<SignalsData | null> {
   return Array.isArray(body.cases) && body.struggles ? body : null;
 }
 
-function useDevboxSignals(): SignalsData | null {
+export function useDevboxSignals(): SignalsData | null {
   const [data, setData] = useState<SignalsData | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the signals feed and listens for window focus while mounted
   useEffect(() => {
@@ -181,7 +202,7 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
   return (
     <div className="flex min-w-32 flex-1 flex-col rounded-xl border px-4 py-3">
       <span className="text-2xl font-semibold tabular-nums leading-tight">{value}</span>
-      <span className="text-2xs text-muted-foreground uppercase">{label}</span>
+      <span className="text-2xs text-muted-foreground">{label}</span>
       {sub ? <span className="mt-0.5 text-2xs text-muted-foreground">{sub}</span> : null}
     </div>
   );
@@ -211,7 +232,7 @@ function BarRows({
           <span className="flex items-baseline gap-2 text-xs">
             <span className="min-w-0 flex-1 truncate">{row.name}</span>
             <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
-              {row.n7} 7d · {row.n30} 30d · {row.customers} cust
+              {row.n7} this week, {row.n30} in 30 days, {row.customers} customers
             </span>
           </span>
           <span className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -380,7 +401,7 @@ function VerdictRow({ verdict, onAsk }: { verdict: Verdict; onAsk: (text: string
           <span className="text-2xs text-muted-foreground">{verdict.ticket}</span>
         ) : null}
         <span className="ml-auto text-2xs text-muted-foreground">
-          {verdict.confidence ? `${verdict.confidence} · ` : ""}
+          {verdict.confidence ? `${verdict.confidence}, ` : ""}
           {ago(verdict.updated)}
         </span>
       </div>
@@ -485,8 +506,8 @@ function CsTable({ rows }: { rows: ReadonlyArray<CsRow> }) {
               {r.types}
             </span>
             <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
-              {r.n7} 7d · {r.n30} 30d · {r.customers7} cust
-              {r.ticket_status ? ` · ${r.ticket_status}` : ""}
+              {r.n7} this week, {r.n30} in 30 days, {r.customers7} customers
+              {r.ticket_status ? `, ticket ${r.ticket_status}` : ""}
             </span>
           </span>
           <span className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
