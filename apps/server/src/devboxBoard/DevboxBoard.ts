@@ -11,6 +11,7 @@ import { HttpClient, HttpClientRequest, HttpServerResponse } from "effect/http";
 
 export const DEVBOX_BOARD_ROUTE_PATH = "/api/devbox/board";
 export const DEVBOX_OPS_ROUTE_PATH = "/api/devbox/ops";
+export const DEVBOX_SIGNALS_ROUTE_PATH = "/api/devbox/signals";
 const DEFAULT_BOARD_URL = "http://127.0.0.1:3781/api/board";
 const BOARD_TIMEOUT = "5 seconds";
 
@@ -52,3 +53,9 @@ export const handleDevboxBoardRequest = Effect.fn("DevboxBoard.handleRequest")(f
 export const handleDevboxOpsRequest = Effect.fn("DevboxBoard.handleOpsRequest")(function* () {
   return yield* forwardBoardService("/api/ops");
 });
+
+export const handleDevboxSignalsRequest = Effect.fn("DevboxBoard.handleSignalsRequest")(
+  function* () {
+    return yield* forwardBoardService("/api/signals");
+  },
+);

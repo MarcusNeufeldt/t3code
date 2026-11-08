@@ -7,6 +7,7 @@ import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/tar
 import { cn } from "../../lib/utils";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { Badge } from "../ui/badge";
+import { AgentQualityPanel } from "./DevboxAgentQuality";
 import {
   Dialog,
   DialogDescription,
@@ -62,14 +63,15 @@ const SOURCE_LABELS: Record<string, string> = {
   "cs-monitor": "CS Monitor",
 };
 
-type OpsTab = "overview" | "code" | "infra" | "monitoring";
+type OpsTab = "overview" | "code" | "infra" | "monitoring" | "quality";
 
 /** The tabs group the sources the way Marcus works: reviews and CI, hosting, watching customers. */
 const AREAS: ReadonlyArray<{ id: Exclude<OpsTab, "overview">; label: string; sources: string[] }> =
   [
     { id: "code", label: "Code", sources: ["prs", "ci"] },
     { id: "infra", label: "Infra", sources: ["vercel", "supabase"] },
-    { id: "monitoring", label: "Monitoring", sources: ["sentry", "cs-monitor", "struggles"] },
+    { id: "monitoring", label: "Sentry", sources: ["sentry"] },
+    { id: "quality", label: "Agent quality", sources: ["struggles", "cs-monitor"] },
   ];
 
 const STATUS_ORDER: ReadonlyArray<OpsStatus> = ["FAIL", "WARN", "UNKNOWN", "OK"];
@@ -334,10 +336,7 @@ export function DevboxOpsButton() {
   const needLook = ops.checks.length - (counts.find((c) => c.status === "OK")?.count ?? 0);
 
   // Like the board: the question goes into the composer when there is one, else the clipboard.
-  const ask = (check: OpsCheck) => {
-    const text = `Ops check ${checkKey(check)} is ${check.status}${
-      check.severity ? ` (${check.severity})` : ""
-    }: ${check.summary ?? ""} What should I do?`;
+  const askText = (text: string) => {
     if (composerRef?.current?.insertTextAtEnd(`${text} `, { ensureLeadingBoundary: true })) {
       setOpen(false);
       return;
@@ -347,6 +346,12 @@ export function DevboxOpsButton() {
       .then(() => toastManager.add({ type: "info", title: "Copied the question" }))
       .catch(() => toastManager.add({ type: "error", title: "Could not copy the question" }));
   };
+  const ask = (check: OpsCheck) =>
+    askText(
+      `Ops check ${checkKey(check)} is ${check.status}${
+        check.severity ? ` (${check.severity})` : ""
+      }: ${check.summary ?? ""} What should I do?`,
+    );
 
   const areaChecks = (sources: ReadonlyArray<string>) =>
     ops.checks.filter((check) => sources.includes(check.source));
@@ -368,7 +373,7 @@ export function DevboxOpsButton() {
         ) : null}
       </SidebarHeaderIconButton>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogPopup className="sm:max-w-5xl">
+        <DialogPopup className="sm:max-w-6xl">
           <DialogHeader>
             <DialogTitle>Ops board</DialogTitle>
             <DialogDescription>
@@ -400,6 +405,7 @@ export function DevboxOpsButton() {
                   </Toggle>
                 ))}
               </ToggleGroup>
+              {activeArea?.id === "quality" ? <AgentQualityPanel onAsk={askText} /> : null}
               {activeArea === null ? (
                 <>
                   <div className="flex flex-wrap gap-3">

@@ -75,8 +75,10 @@ import { handleTranscribeRequest, TRANSCRIBE_ROUTE_PATH } from "./transcribe/Tra
 import {
   DEVBOX_BOARD_ROUTE_PATH,
   DEVBOX_OPS_ROUTE_PATH,
+  DEVBOX_SIGNALS_ROUTE_PATH,
   handleDevboxBoardRequest,
   handleDevboxOpsRequest,
+  handleDevboxSignalsRequest,
 } from "./devboxBoard/DevboxBoard.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
@@ -532,6 +534,21 @@ export const layerDevboxOpsRoute = HttpRouter.add(
   Effect.gen(function* () {
     yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
     return yield* handleDevboxOpsRequest();
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerDevboxSignalsRoute = HttpRouter.add(
+  "GET",
+  DEVBOX_SIGNALS_ROUTE_PATH,
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    return yield* handleDevboxSignalsRequest();
   }).pipe(
     Effect.catchTags({
       EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
