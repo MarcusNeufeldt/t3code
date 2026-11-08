@@ -916,6 +916,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerTranscribeRoute,
     ServerHttp.layerDevboxBoardRoute,
+    ServerHttp.layerDevboxOpsRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

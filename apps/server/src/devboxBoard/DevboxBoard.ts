@@ -10,6 +10,7 @@ import { HttpClient, HttpClientRequest, HttpServerResponse } from "effect/http";
  */
 
 export const DEVBOX_BOARD_ROUTE_PATH = "/api/devbox/board";
+export const DEVBOX_OPS_ROUTE_PATH = "/api/devbox/ops";
 const DEFAULT_BOARD_URL = "http://127.0.0.1:3781/api/board";
 const BOARD_TIMEOUT = "5 seconds";
 
@@ -25,13 +26,15 @@ const errorResponse = (status: number, message: string) =>
     { status, headers: { "cache-control": "no-store" } },
   );
 
-export const handleDevboxBoardRequest = Effect.fn("DevboxBoard.handleRequest")(function* () {
+const forwardBoardService = Effect.fn("DevboxBoard.forward")(function* (servicePath: string) {
   const configured = yield* Config.String("T3_DEVBOX_BOARD_URL").pipe(Config.withDefault(""));
   const boardUrl = configured.trim() || DEFAULT_BOARD_URL;
   if (boardUrl === "off") return errorResponse(404, "board disabled");
+  // The ops board is the same service under /api/ops.
+  const serviceUrl = boardUrl.replace(/\/api\/board$/, servicePath);
   const httpClient = yield* HttpClient.HttpClient;
   return yield* Effect.gen(function* () {
-    const response = yield* httpClient.execute(HttpClientRequest.get(boardUrl));
+    const response = yield* httpClient.execute(HttpClientRequest.get(serviceUrl));
     const body = yield* response.text;
     return response.status >= 200 && response.status < 300
       ? boardResponse(body)
@@ -40,4 +43,12 @@ export const handleDevboxBoardRequest = Effect.fn("DevboxBoard.handleRequest")(f
     Effect.timeout(BOARD_TIMEOUT),
     Effect.orElseSucceed(() => errorResponse(503, "board service unreachable")),
   );
+});
+
+export const handleDevboxBoardRequest = Effect.fn("DevboxBoard.handleRequest")(function* () {
+  return yield* forwardBoardService("/api/board");
+});
+
+export const handleDevboxOpsRequest = Effect.fn("DevboxBoard.handleOpsRequest")(function* () {
+  return yield* forwardBoardService("/api/ops");
 });
