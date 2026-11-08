@@ -5,6 +5,7 @@ import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/tar
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { buildCasePrompt, buildVerdictPrompt } from "./DevboxPrompts";
 
 /** Server route that forwards the chief of staff's signals feed (see apps/server/src/devboxBoard). */
 const DEVBOX_SIGNALS_ROUTE_PATH = "/api/devbox/signals";
@@ -59,6 +60,10 @@ interface CaseRow {
   readonly next_action: string | null;
   readonly tagger_v: string;
   readonly cs_v: string;
+  readonly tagger: string | null;
+  readonly cs_monitor: string | null;
+  readonly threads: string | null;
+  readonly report: string | null;
 }
 
 interface CsRow {
@@ -387,7 +392,7 @@ const STRUGGLE_TONE: Record<string, string> = {
   unclear: "bg-muted-foreground/60",
 };
 
-function VerdictRow({ verdict, onAsk }: { verdict: Verdict; onAsk: (text: string) => void }) {
+function VerdictRow({ verdict, onCopy }: { verdict: Verdict; onCopy: (text: string) => void }) {
   return (
     <div className="flex flex-col gap-1 border-t py-2.5 first:border-t-0">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -424,14 +429,10 @@ function VerdictRow({ verdict, onAsk }: { verdict: Verdict; onAsk: (text: string
       ) : null}
       <button
         type="button"
-        onClick={() =>
-          onAsk(
-            `Struggle cross-check ${verdict.customer ?? ""} ${verdict.thread ?? verdict.key}: struggle ${verdict.struggle}, CS Monitor ${verdict.cs}, tagger ${verdict.tagger}. What should I do about it?`,
-          )
-        }
+        onClick={() => onCopy(buildVerdictPrompt(verdict))}
         className="w-fit cursor-pointer text-2xs text-muted-foreground hover:text-foreground"
       >
-        Ask the chief of staff
+        Copy prompt for an agent
       </button>
     </div>
   );
@@ -439,10 +440,10 @@ function VerdictRow({ verdict, onAsk }: { verdict: Verdict; onAsk: (text: string
 
 function CaseRows({
   cases,
-  onAsk,
+  onCopy,
 }: {
   cases: ReadonlyArray<CaseRow>;
-  onAsk: (text: string) => void;
+  onCopy: (text: string) => void;
 }) {
   if (cases.length === 0) return <p className="text-xs text-muted-foreground">No open cases.</p>;
   return (
@@ -472,12 +473,10 @@ function CaseRows({
           ) : null}
           <button
             type="button"
-            onClick={() =>
-              onAsk(`Struggle case ${c.key} (${c.status}, ${c.customer}): what is the next step?`)
-            }
+            onClick={() => onCopy(buildCasePrompt(c))}
             className="w-fit cursor-pointer text-2xs text-muted-foreground hover:text-foreground"
           >
-            Ask the chief of staff
+            Copy prompt for an agent
           </button>
         </div>
       ))}
@@ -520,7 +519,7 @@ function CsTable({ rows }: { rows: ReadonlyArray<CsRow> }) {
 }
 
 /** The Agent quality view: where the models struggle, and what the customers got. */
-export function AgentQualityPanel({ onAsk }: { onAsk: (text: string) => void }) {
+export function AgentQualityPanel({ onCopy }: { onCopy: (text: string) => void }) {
   const data = useDevboxSignals();
   const [lens, setLens] = useState<Lens>("agents");
   if (!data) {
@@ -706,11 +705,11 @@ export function AgentQualityPanel({ onAsk }: { onAsk: (text: string) => void }) 
             ) : (
               data.verdicts
                 .slice(0, 12)
-                .map((v) => <VerdictRow key={v.key} verdict={v} onAsk={onAsk} />)
+                .map((v) => <VerdictRow key={v.key} verdict={v} onCopy={onCopy} />)
             )}
           </Section>
           <Section title="Open cases" hint={`${openCases.length} need a decision`}>
-            <CaseRows cases={openCases.slice(0, 8)} onAsk={onAsk} />
+            <CaseRows cases={openCases.slice(0, 8)} onCopy={onCopy} />
           </Section>
           <Section
             title="CS Monitor by ticket"

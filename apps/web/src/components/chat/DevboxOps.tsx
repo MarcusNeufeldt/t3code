@@ -1,13 +1,13 @@
-import { ActivityIcon, ExternalLinkIcon, MessageSquareIcon } from "lucide-react";
+import { ActivityIcon, ExternalLinkIcon, CopyIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { useComposerHandleContext } from "../../composerHandleContext";
 import { readDesktopPrimaryBearerToken } from "../../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
 import { cn } from "../../lib/utils";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { Badge } from "../ui/badge";
 import { AgentQualityPanel } from "./DevboxAgentQuality";
+import { buildOpsPrompt } from "./DevboxPrompts";
 import { StruggleFeed } from "./DevboxStruggleFeed";
 import {
   Dialog,
@@ -172,7 +172,7 @@ function CheckActions({ check, onAsk }: { check: OpsCheck; onAsk: (check: OpsChe
         onClick={() => onAsk(check)}
         className="inline-flex cursor-pointer items-center gap-0.5 hover:text-foreground"
       >
-        Ask the chief of staff <MessageSquareIcon className="size-3" />
+        Copy prompt for an agent <CopyIcon className="size-3" />
       </button>
     </div>
   );
@@ -325,7 +325,6 @@ function AreaTile({
 /** Sidebar button that opens the ops board dashboard. Hidden when the service is off. */
 export function DevboxOpsButton() {
   const ops = useDevboxOps();
-  const composerRef = useComposerHandleContext();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<OpsTab>("overview");
   if (!ops) return null;
@@ -338,22 +337,17 @@ export function DevboxOpsButton() {
   const needLook = ops.checks.length - (counts.find((c) => c.status === "OK")?.count ?? 0);
 
   // Like the board: the question goes into the composer when there is one, else the clipboard.
-  const askText = (text: string) => {
-    if (composerRef?.current?.insertTextAtEnd(`${text} `, { ensureLeadingBoundary: true })) {
-      setOpen(false);
-      return;
-    }
+  const copyPrompt = (text: string) => {
     void navigator.clipboard
       .writeText(text)
-      .then(() => toastManager.add({ type: "info", title: "Copied the question" }))
-      .catch(() => toastManager.add({ type: "error", title: "Could not copy the question" }));
+      .then(() => {
+        // The dashboard gets out of the way so the prompt can be pasted into a fresh agent.
+        setOpen(false);
+        toastManager.add({ type: "info", title: "Prompt copied. Paste it into a fresh agent." });
+      })
+      .catch(() => toastManager.add({ type: "error", title: "Could not copy the prompt" }));
   };
-  const ask = (check: OpsCheck) =>
-    askText(
-      `Ops check ${checkKey(check)} is ${check.status}${
-        check.severity ? ` (${check.severity})` : ""
-      }: ${check.summary ?? ""} What should I do?`,
-    );
+  const ask = (check: OpsCheck) => copyPrompt(buildOpsPrompt(check));
 
   const areaChecks = (sources: ReadonlyArray<string>) =>
     ops.checks.filter((check) => sources.includes(check.source));
@@ -407,8 +401,8 @@ export function DevboxOpsButton() {
                   </Toggle>
                 ))}
               </ToggleGroup>
-              {activeArea?.id === "struggles" ? <StruggleFeed onAsk={askText} /> : null}
-              {activeArea?.id === "stats" ? <AgentQualityPanel onAsk={askText} /> : null}
+              {activeArea?.id === "struggles" ? <StruggleFeed onCopy={copyPrompt} /> : null}
+              {activeArea?.id === "stats" ? <AgentQualityPanel onCopy={copyPrompt} /> : null}
               {activeArea === null ? (
                 <>
                   <div className="flex flex-wrap gap-3">

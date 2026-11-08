@@ -4,6 +4,7 @@ import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { type Occurrence, useDevboxSignals } from "./DevboxAgentQuality";
+import { buildStrugglePrompt } from "./DevboxPrompts";
 
 type Filter = "all" | "likely" | "hurt" | "pending";
 
@@ -103,11 +104,11 @@ function DayStrip({ items, now }: { items: ReadonlyArray<Occurrence>; now: numbe
 function FeedRow({
   item,
   now,
-  onAsk,
+  onCopy,
 }: {
   item: Occurrence;
   now: number;
-  onAsk: (text: string) => void;
+  onCopy: (text: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const minutes = minutesBetween(now, item.turn_at);
@@ -172,14 +173,10 @@ function FeedRow({
         ) : null}
         <button
           type="button"
-          onClick={() =>
-            onAsk(
-              `Struggle ${item.struggle_key} at ${item.customer ?? "a customer"} (${item.agent}, thread ${item.thread}, ${clock(item.turn_at)}): did it hurt, and what should we do?`,
-            )
-          }
+          onClick={() => onCopy(buildStrugglePrompt(item))}
           className="w-fit cursor-pointer text-2xs text-muted-foreground hover:text-foreground"
         >
-          Ask the chief of staff
+          Copy prompt for an agent
         </button>
       </div>
     </div>
@@ -187,7 +184,7 @@ function FeedRow({
 }
 
 /** The live feed: struggles as they arrive, newest first, with a plain answer to "was there one in the last hour?". */
-export function StruggleFeed({ onAsk }: { onAsk: (text: string) => void }) {
+export function StruggleFeed({ onCopy }: { onCopy: (text: string) => void }) {
   const data = useDevboxSignals();
   const [filter, setFilter] = useState<Filter>("all");
   if (!data)
@@ -282,7 +279,7 @@ export function StruggleFeed({ onAsk }: { onAsk: (text: string) => void }) {
               </h3>
               <div className="rounded-xl border px-3">
                 {items.map((item) => (
-                  <FeedRow key={item.id} item={item} now={now} onAsk={onAsk} />
+                  <FeedRow key={item.id} item={item} now={now} onCopy={onCopy} />
                 ))}
               </div>
             </section>
