@@ -1,4 +1,4 @@
-import { ActivityIcon, ExternalLinkIcon, CopyIcon } from "lucide-react";
+import { BellOffIcon, ActivityIcon, ExternalLinkIcon, CopyIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { readDesktopPrimaryBearerToken } from "../../environments/primary/desktopAuth";
@@ -6,6 +6,7 @@ import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/tar
 import { cn } from "../../lib/utils";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { Badge } from "../ui/badge";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { AgentQualityPanel } from "./DevboxAgentQuality";
 import { buildOpsPrompt } from "./DevboxPrompts";
 import { StruggleFeed } from "./DevboxStruggleFeed";
@@ -43,6 +44,9 @@ interface OpsCheck {
   readonly origin: string | null;
   readonly age_min: number;
   readonly stale: boolean;
+  /** Set in the browser: Marcus muted this check and it has not got worse since. */
+  readonly muted?: boolean;
+  readonly muteUntil?: number;
   /** Optional list the check carries, shown as link rows (PRs, tickets, cases). */
   readonly detail?: { readonly items: ReadonlyArray<OpsItem> } | null;
 }
@@ -75,6 +79,50 @@ const AREAS: ReadonlyArray<{ id: Exclude<OpsTab, "overview">; label: string; sou
     { id: "struggles", label: "Struggles", sources: ["struggles"] },
     { id: "stats", label: "Stats", sources: ["cs-monitor"] },
   ];
+
+type MutePreset = "1h" | "4h" | "tomorrow" | "week";
+
+interface Mute {
+  readonly until: number;
+  readonly status: string;
+  readonly severity: string;
+}
+
+const MUTES_KEY = "devbox-ops-mutes";
+
+function readMutes(): Record<string, Mute> {
+  try {
+    return JSON.parse(window.localStorage.getItem(MUTES_KEY) ?? "{}") as Record<string, Mute>;
+  } catch {
+    return {};
+  }
+}
+
+function writeMutes(mutes: Record<string, Mute>): void {
+  try {
+    window.localStorage.setItem(MUTES_KEY, JSON.stringify(mutes));
+  } catch {
+    // Private window or blocked storage: the mute just lasts until the page reloads.
+  }
+}
+
+function muteUntil(preset: MutePreset): number {
+  const now = Date.now();
+  if (preset === "1h") return now + 3_600_000;
+  if (preset === "4h") return now + 4 * 3_600_000;
+  if (preset === "week") return now + 7 * 86_400_000;
+  const morning = new Date(now);
+  morning.setHours(7, 0, 0, 0);
+  if (morning.getTime() <= now) morning.setDate(morning.getDate() + 1);
+  return morning.getTime();
+}
+
+const MUTE_CHOICES: ReadonlyArray<{ preset: MutePreset; label: string }> = [
+  { preset: "1h", label: "Mute for 1 hour" },
+  { preset: "4h", label: "Mute for 4 hours" },
+  { preset: "tomorrow", label: "Mute until 07:00" },
+  { preset: "week", label: "Mute for a week" },
+];
 
 const STATUS_ORDER: ReadonlyArray<OpsStatus> = ["FAIL", "WARN", "UNKNOWN", "OK"];
 
@@ -141,7 +189,7 @@ function agoLabel(minutes: number): string {
 
 function worstStatus(checks: ReadonlyArray<OpsCheck>): OpsStatus {
   for (const status of STATUS_ORDER) {
-    if (checks.some((check) => effectiveStatus(check) === status)) return status;
+    if (checks.some((check) => !check.muted && effectiveStatus(check) === status)) return status;
   }
   return "OK";
 }
@@ -150,7 +198,20 @@ function checkKey(check: OpsCheck): string {
   return `${check.source}/${check.key}`;
 }
 
-function CheckActions({ check, onAsk }: { check: OpsCheck; onAsk: (check: OpsCheck) => void }) {
+interface MuteActions {
+  readonly onMute: (check: OpsCheck, preset: MutePreset) => void;
+  readonly onUnmute: (check: OpsCheck) => void;
+}
+
+function CheckActions({
+  check,
+  onAsk,
+  mute,
+}: {
+  check: OpsCheck;
+  onAsk: (check: OpsCheck) => void;
+  mute: MuteActions;
+}) {
   return (
     <div className="flex items-center gap-3 text-2xs text-muted-foreground">
       <span className={cn(check.stale && "text-warning-foreground")}>
@@ -174,6 +235,42 @@ function CheckActions({ check, onAsk }: { check: OpsCheck; onAsk: (check: OpsChe
       >
         Copy prompt for an agent <CopyIcon className="size-3" />
       </button>
+      {check.muted ? (
+        <button
+          type="button"
+          onClick={() => mute.onUnmute(check)}
+          className="inline-flex cursor-pointer items-center gap-0.5 hover:text-foreground"
+        >
+          Muted until{" "}
+          {new Date(check.muteUntil ?? 0).toLocaleString([], {
+            weekday: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+          , unmute
+        </button>
+      ) : check.status !== "OK" ? (
+        <Menu>
+          <MenuTrigger
+            render={
+              <button
+                type="button"
+                aria-label="Mute this check for a while"
+                className="inline-flex cursor-pointer items-center gap-0.5 hover:text-foreground"
+              />
+            }
+          >
+            Mute <BellOffIcon className="size-3" />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {MUTE_CHOICES.map((choice) => (
+              <MenuItem key={choice.preset} onClick={() => mute.onMute(check, choice.preset)}>
+                {choice.label}
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      ) : null}
     </div>
   );
 }
@@ -197,7 +294,15 @@ function StatTile({ status, count }: { status: OpsStatus; count: number }) {
 }
 
 /** Alert card for one of the worst problems: summary visible, evidence and ask one click away. */
-function AlertCard({ check, onAsk }: { check: OpsCheck; onAsk: (check: OpsCheck) => void }) {
+function AlertCard({
+  check,
+  onAsk,
+  mute,
+}: {
+  check: OpsCheck;
+  onAsk: (check: OpsCheck) => void;
+  mute: MuteActions;
+}) {
   return (
     <div className="flex flex-col gap-2 rounded-xl border p-3.5">
       <div className="flex items-center gap-2">
@@ -215,18 +320,26 @@ function AlertCard({ check, onAsk }: { check: OpsCheck; onAsk: (check: OpsCheck)
         {check.summary}
       </p>
       <div className="mt-auto">
-        <CheckActions check={check} onAsk={onAsk} />
+        <CheckActions check={check} onAsk={onAsk} mute={mute} />
       </div>
     </div>
   );
 }
 
 /** One check with everything: summary, its list of PRs/tickets/cases, evidence and the ask. */
-function CheckCard({ check, onAsk }: { check: OpsCheck; onAsk: (check: OpsCheck) => void }) {
+function CheckCard({
+  check,
+  onAsk,
+  mute,
+}: {
+  check: OpsCheck;
+  onAsk: (check: OpsCheck) => void;
+  mute: MuteActions;
+}) {
   const status = effectiveStatus(check);
   const items = check.detail?.items ?? [];
   return (
-    <div className="flex flex-col gap-2 rounded-xl border p-3.5">
+    <div className={cn("flex flex-col gap-2 rounded-xl border p-3.5", check.muted && "opacity-60")}>
       <div className="flex items-center gap-2">
         <span className={cn("size-2 shrink-0 rounded-full", dotClass(status))} />
         <h4 className="min-w-0 flex-1 truncate text-sm font-medium">{check.key}</h4>
@@ -271,7 +384,7 @@ function CheckCard({ check, onAsk }: { check: OpsCheck; onAsk: (check: OpsCheck)
         </ul>
       ) : null}
       <div className="mt-auto pt-1">
-        <CheckActions check={check} onAsk={onAsk} />
+        <CheckActions check={check} onAsk={onAsk} mute={mute} />
       </div>
     </div>
   );
@@ -288,7 +401,7 @@ function AreaTile({
   onOpen: () => void;
 }) {
   const worst = worstStatus(checks);
-  const bad = checks.filter((check) => effectiveStatus(check) !== "OK");
+  const bad = checks.filter((check) => !check.muted && effectiveStatus(check) !== "OK");
   return (
     <button
       type="button"
@@ -327,14 +440,48 @@ export function DevboxOpsButton() {
   const ops = useDevboxOps();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<OpsTab>("overview");
+  const [mutes, setMutes] = useState(readMutes);
   if (!ops) return null;
 
-  const worst = worstStatus(ops.checks);
+  // A mute holds until its time is up OR the check changes status or severity (it comes back when it gets worse).
+  const nowMs = new Date(ops.generatedAt).getTime();
+  const view: ReadonlyArray<OpsCheck> = ops.checks.map((check) => {
+    const m = mutes[checkKey(check)];
+    const muted =
+      m !== undefined &&
+      m.until > nowMs &&
+      m.status === check.status &&
+      m.severity === (check.severity ?? "");
+    return muted ? { ...check, muted, muteUntil: m.until } : check;
+  });
+  const topList = ops.top.filter(
+    (check) => !view.find((v) => checkKey(v) === checkKey(check))?.muted,
+  );
+  const mute: MuteActions = {
+    onMute: (check, preset) => {
+      const until = muteUntil(preset);
+      const next = {
+        ...mutes,
+        [checkKey(check)]: { until, status: check.status, severity: check.severity ?? "" },
+      };
+      setMutes(next);
+      writeMutes(next);
+      toastManager.add({ type: "info", title: "Muted. It comes back if it gets worse." });
+    },
+    onUnmute: (check) => {
+      const next = { ...mutes };
+      delete next[checkKey(check)];
+      setMutes(next);
+      writeMutes(next);
+    },
+  };
+
+  const worst = worstStatus(view);
   const counts = STATUS_ORDER.map((status) => ({
     status,
-    count: ops.checks.filter((check) => effectiveStatus(check) === status).length,
+    count: view.filter((check) => !check.muted && effectiveStatus(check) === status).length,
   }));
-  const needLook = ops.checks.length - (counts.find((c) => c.status === "OK")?.count ?? 0);
+  const needLook = view.filter((check) => !check.muted && effectiveStatus(check) !== "OK").length;
 
   // Like the board: the question goes into the composer when there is one, else the clipboard.
   const copyPrompt = (text: string) => {
@@ -350,7 +497,7 @@ export function DevboxOpsButton() {
   const ask = (check: OpsCheck) => copyPrompt(buildOpsPrompt(check));
 
   const areaChecks = (sources: ReadonlyArray<string>) =>
-    ops.checks.filter((check) => sources.includes(check.source));
+    view.filter((check) => sources.includes(check.source));
   const areaWorst = (sources: ReadonlyArray<string>) => worstStatus(areaChecks(sources));
   const activeArea = AREAS.find((area) => area.id === tab) ?? null;
 
@@ -410,14 +557,14 @@ export function DevboxOpsButton() {
                       <StatTile key={status} status={status} count={count} />
                     ))}
                   </div>
-                  {ops.top.length > 0 ? (
+                  {topList.length > 0 ? (
                     <section>
                       <h3 className="mb-2 text-xs font-medium text-muted-foreground">
                         Needs a look
                       </h3>
                       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {ops.top.map((check) => (
-                          <AlertCard key={checkKey(check)} check={check} onAsk={ask} />
+                        {topList.map((check) => (
+                          <AlertCard key={checkKey(check)} check={check} onAsk={ask} mute={mute} />
                         ))}
                       </div>
                     </section>
@@ -438,7 +585,7 @@ export function DevboxOpsButton() {
                 </>
               ) : (
                 activeArea.sources.map((source) => {
-                  const checks = ops.checks.filter((check) => check.source === source);
+                  const checks = view.filter((check) => check.source === source);
                   if (checks.length === 0) {
                     return (
                       <section key={source}>
@@ -457,7 +604,7 @@ export function DevboxOpsButton() {
                       </h3>
                       <div className="grid items-start gap-3 sm:grid-cols-2">
                         {checks.map((check) => (
-                          <CheckCard key={checkKey(check)} check={check} onAsk={ask} />
+                          <CheckCard key={checkKey(check)} check={check} onAsk={ask} mute={mute} />
                         ))}
                       </div>
                     </section>
