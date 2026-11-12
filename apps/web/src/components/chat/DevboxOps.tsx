@@ -47,8 +47,14 @@ interface OpsCheck {
   /** Set in the browser: Marcus muted this check and it has not got worse since. */
   readonly muted?: boolean;
   readonly muteUntil?: number;
-  /** Optional list the check carries, shown as link rows (PRs, tickets, cases). */
-  readonly detail?: { readonly items: ReadonlyArray<OpsItem> } | null;
+  /** Optional list the check carries, shown as link rows (PRs, tickets, cases). Sentry rows also carry
+   *  their 7-day numbers and last production event (written by the chief of staff's sentry lane). */
+  readonly detail?: {
+    readonly items: ReadonlyArray<OpsItem>;
+    readonly events_7d?: number;
+    readonly users_7d?: number;
+    readonly last_prod?: string;
+  } | null;
 }
 
 interface OpsData {
@@ -271,6 +277,149 @@ function CheckActions({
           </MenuPopup>
         </Menu>
       ) : null}
+    </div>
+  );
+}
+
+const SEVERITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
+
+/** "source-file-context-mismatch" -> "Source file context mismatch". */
+function problemLabel(key: string): string {
+  const words = key.replace(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function sinceLabel(iso: string | undefined): string {
+  if (!iso) return "-";
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms)) return "-";
+  return agoLabel(Math.max(0, Math.round(ms / 60_000)));
+}
+
+/** Most important first: muted last, then P0/P1/P2, then users hit, then events. */
+function sentryOrder(a: OpsCheck, b: OpsCheck): number {
+  if (Boolean(a.muted) !== Boolean(b.muted)) return a.muted ? 1 : -1;
+  const sev = (SEVERITY_RANK[a.severity ?? ""] ?? 3) - (SEVERITY_RANK[b.severity ?? ""] ?? 3);
+  if (sev !== 0) return sev;
+  const users = (b.detail?.users_7d ?? -1) - (a.detail?.users_7d ?? -1);
+  if (users !== 0) return users;
+  return (b.detail?.events_7d ?? -1) - (a.detail?.events_7d ?? -1);
+}
+
+/** The Sentry tab as one table, most important first; a row opens its summary, issues and actions. */
+function SentryTable({
+  checks,
+  onAsk,
+  mute,
+}: {
+  checks: ReadonlyArray<OpsCheck>;
+  onAsk: (check: OpsCheck) => void;
+  mute: MuteActions;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const rows = [...checks].sort(sentryOrder);
+  return (
+    <div className="overflow-x-auto rounded-xl border">
+      <table className="w-full min-w-[640px] text-left text-xs">
+        <thead className="border-b bg-muted/40 text-2xs text-muted-foreground">
+          <tr>
+            <th className="px-3 py-2 font-medium">Priority</th>
+            <th className="px-3 py-2 font-medium">Problem</th>
+            <th className="px-3 py-2 text-right font-medium">Users 7d</th>
+            <th className="px-3 py-2 text-right font-medium">Events 7d</th>
+            <th className="px-3 py-2 font-medium">Last seen</th>
+            <th className="px-3 py-2 font-medium">Ticket</th>
+            <th className="px-3 py-2 font-medium">Owner</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {rows.map((check) => {
+            const key = checkKey(check);
+            const status = effectiveStatus(check);
+            const ticket = check.summary?.match(/\bBOL-\d+\b/)?.[0];
+            const isOpen = open === key;
+            const items = check.detail?.items ?? [];
+            return [
+              <tr
+                key={key}
+                onClick={() => setOpen(isOpen ? null : key)}
+                className={cn(
+                  "cursor-pointer hover:bg-accent/40",
+                  isOpen && "bg-accent/30",
+                  check.muted && "opacity-60",
+                )}
+              >
+                <td className="px-3 py-2">
+                  <Badge variant={statusVariant(status)} size="sm">
+                    {check.severity || status}
+                  </Badge>
+                </td>
+                <td className="px-3 py-2 font-medium">{problemLabel(check.key)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  {check.detail?.users_7d ?? "-"}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  {check.detail?.events_7d ?? "-"}
+                </td>
+                <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
+                  {sinceLabel(check.detail?.last_prod)}
+                </td>
+                <td className="px-3 py-2">
+                  {ticket ? (
+                    <a
+                      href={`https://linear.app/boldstream/issue/${ticket}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(event) => event.stopPropagation()}
+                      className="hover:underline"
+                    >
+                      {ticket}
+                    </a>
+                  ) : (
+                    <span className="text-muted-foreground">none</span>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-muted-foreground">{check.owner || "-"}</td>
+              </tr>,
+              isOpen ? (
+                <tr key={`${key}:open`} className="bg-accent/10">
+                  <td colSpan={7} className="px-3 py-3">
+                    <div className="flex flex-col gap-2">
+                      {check.summary ? (
+                        <p className="text-xs [overflow-wrap:anywhere]">{check.summary}</p>
+                      ) : null}
+                      {items.length > 0 ? (
+                        <ul className="flex flex-col gap-0.5">
+                          {items.map((item) => (
+                            <li key={item.label} className="text-2xs">
+                              {item.url ? (
+                                <a
+                                  href={item.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="hover:underline"
+                                >
+                                  {item.label}
+                                </a>
+                              ) : (
+                                item.label
+                              )}
+                              {item.sub ? (
+                                <span className="text-muted-foreground"> - {item.sub}</span>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      <CheckActions check={check} onAsk={onAsk} mute={mute} />
+                    </div>
+                  </td>
+                </tr>
+              ) : null,
+            ];
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -602,11 +751,20 @@ export function DevboxOpsButton() {
                         />
                         {SOURCE_LABELS[source]}
                       </h3>
-                      <div className="grid items-start gap-3 sm:grid-cols-2">
-                        {checks.map((check) => (
-                          <CheckCard key={checkKey(check)} check={check} onAsk={ask} mute={mute} />
-                        ))}
-                      </div>
+                      {source === "sentry" ? (
+                        <SentryTable checks={checks} onAsk={ask} mute={mute} />
+                      ) : (
+                        <div className="grid items-start gap-3 sm:grid-cols-2">
+                          {checks.map((check) => (
+                            <CheckCard
+                              key={checkKey(check)}
+                              check={check}
+                              onAsk={ask}
+                              mute={mute}
+                            />
+                          ))}
+                        </div>
+                      )}
                     </section>
                   );
                 })
