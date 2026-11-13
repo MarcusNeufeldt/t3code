@@ -925,6 +925,7 @@ export type SidebarThreadStatus =
   | "waiting"
   | "failed"
   | "limited"
+  | "background"
   | "ready";
 
 export function shouldRecedeSidebarThread(input: {
@@ -942,7 +943,12 @@ export function shouldRecedeSidebarThread(input: {
   ) {
     return false;
   }
-  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
+  if (
+    input.status === "preparing" ||
+    input.status === "working" ||
+    input.status === "waiting" ||
+    input.status === "background"
+  ) {
     return true;
   }
   if (input.status === "ready" || input.status === "approval") {
@@ -959,7 +965,15 @@ type SidebarThreadStatusInput = Pick<
   | "pendingGuestMessageCount"
   | "runtime"
   | "blockedOnThreadWait"
->;
+> &
+  Partial<Pick<SidebarThreadSummary, "pendingBackgroundTasks">>;
+
+/** Background jobs of the Pi bg-jobs extension (devbox), reported by the Pi adapter as "pi-bg:<id>" tasks. */
+function hasPiBackgroundJobs(
+  thread: Partial<Pick<SidebarThreadSummary, "pendingBackgroundTasks">>,
+): boolean {
+  return (thread.pendingBackgroundTasks ?? []).some((task) => task.taskId.startsWith("pi-bg:"));
+}
 
 export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
@@ -983,6 +997,10 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
     ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)
   ) {
     return "working";
+  }
+  // The agent is quiet but a background job of its own still runs (devbox).
+  if (hasPiBackgroundJobs(thread)) {
+    return "background";
   }
   if (thread.runtime?.status === "idle") {
     return "waiting";
@@ -1047,7 +1065,8 @@ export function resolveSidebarFolderDot(
     (thread) => resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread),
   );
   if (hasUnread) return "unread";
-  if (statuses.has("working") || statuses.has("preparing")) return "working";
+  if (statuses.has("working") || statuses.has("preparing") || statuses.has("background"))
+    return "working";
   return null;
 }
 

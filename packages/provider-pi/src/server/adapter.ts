@@ -812,6 +812,51 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         );
 
       // Frequent notifications share the event pump's tracing boundary and outlive individual turns.
+      // Devbox: the bg-jobs Pi extension lists its running jobs in the "bg-jobs-list" status (JSON). They
+      // become this thread's background tasks (taskId "pi-bg:<id>"), so a quiet thread still shows them.
+      const PI_BG_TASK_PREFIX = "pi-bg:";
+      const piBackgroundTasks = (
+        text: string,
+      ): NonNullable<OrchestrationV2ProviderThread["pendingBackgroundTasks"]> => {
+        if (text.length === 0) return [];
+        try {
+          const jobs = (JSON.parse(text) as { jobs?: unknown }).jobs;
+          if (!Array.isArray(jobs)) return [];
+          return jobs.flatMap((job: { id?: unknown; cmd?: unknown }) => {
+            if (typeof job?.id !== "string" || job.id.trim().length === 0) return [];
+            const description = typeof job.cmd === "string" ? job.cmd.trim() : "";
+            return [
+              {
+                taskId: `${PI_BG_TASK_PREFIX}${job.id.trim()}`,
+                kind: "command" as const,
+                ...(description.length === 0 ? {} : { description }),
+              },
+            ];
+          });
+        } catch {
+          return [];
+        }
+      };
+      const syncPiBackgroundTasks = Effect.fnUntraced(function* (text: string) {
+        if (threadState === null) return;
+        const others = (threadState.providerThread.pendingBackgroundTasks ?? []).filter(
+          (task) => !task.taskId.startsWith(PI_BG_TASK_PREFIX),
+        );
+        const current = threadState.providerThread.pendingBackgroundTasks ?? [];
+        const next = [...others, ...piBackgroundTasks(text)];
+        if (
+          next.length === current.length &&
+          next.every(
+            (task, index) =>
+              task.taskId === current[index]?.taskId &&
+              task.kind === current[index]?.kind &&
+              task.description === current[index]?.description,
+          )
+        )
+          return;
+        yield* updateProviderThread(threadState, { pendingBackgroundTasks: next });
+      });
+
       const updateExtensionStatus = Effect.fnUntraced(function* (event: PiRpcRecord) {
         if (
           closed ||
@@ -860,9 +905,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 : statuses.map((status) => (status.key === key ? { key, text } : status)),
         };
         yield* updateProviderSession(sessionEntity.status);
+        if (key === "bg-jobs-list") yield* syncPiBackgroundTasks(text);
       });
 
       const clearExtensionStatuses = Effect.fn("PiAdapter.clearExtensionStatuses")(function* () {
+        yield* syncPiBackgroundTasks("");
         if (sessionEntity.extensionStatuses?.length === 0) return;
         sessionEntity = { ...sessionEntity, extensionStatuses: [] };
         yield* updateProviderSession(sessionEntity.status);

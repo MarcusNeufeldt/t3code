@@ -233,6 +233,24 @@ describe("resolveSidebarThreadStatus", () => {
 
   const idle = { hasPendingApprovals: false, hasPendingUserInput: false, runtime: null };
 
+  it("shows Background for a quiet thread whose Pi bg-jobs are still running, not for other tasks", () => {
+    const piJob = {
+      taskId: "pi-bg:mweu25kf-2f48a7ae",
+      kind: "command" as const,
+      description: "sleep 15",
+    };
+    const prWatch = { taskId: "pull-request-watch:github.com/a/b#1", kind: "monitor" as const };
+    expect(resolveSidebarThreadStatus({ ...idle, pendingBackgroundTasks: [piJob] })).toBe(
+      "background",
+    );
+    expect(resolveSidebarThreadStatus({ ...idle, pendingBackgroundTasks: [prWatch] })).toBe(
+      "ready",
+    );
+    expect(resolveSidebarThreadStatus({ ...idle, runtime, pendingBackgroundTasks: [piJob] })).toBe(
+      "working",
+    );
+  });
+
   it("prioritizes awaiting input over a running runtime, below approval", () => {
     expect(
       resolveSidebarThreadStatus({
