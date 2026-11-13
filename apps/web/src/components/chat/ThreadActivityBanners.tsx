@@ -38,7 +38,7 @@ import type { ThreadNowItem } from "./ThreadNow";
 
 /** Pi statuses not shown on the general line (devbox customization): mcp and ponytail carry no news,
  *  bg-jobs gets its own line (backgroundJobsBannerItem). */
-const HIDDEN_EXTENSION_STATUS_KEYS = new Set(["mcp", "ponytail", "bg-jobs"]);
+const HIDDEN_EXTENSION_STATUS_KEYS = new Set(["mcp", "ponytail", "bg-jobs", "bg-jobs-list"]);
 
 function secondsLabel(seconds: number): string {
   if (seconds < 90) return `${seconds} s`;
@@ -47,7 +47,37 @@ function secondsLabel(seconds: number): string {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-/** The bg-jobs status ("● bg 2 · 45s · !1 attention") as its own line, only while jobs run. */
+interface BackgroundJob {
+  readonly id: string;
+  readonly startedAt: number;
+  readonly state: string;
+  readonly cmd: string;
+}
+
+/** The jobs the bg-jobs extension lists in its "bg-jobs-list" status (JSON); empty when absent or unreadable. */
+function backgroundJobs(
+  statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
+): ReadonlyArray<BackgroundJob> {
+  const text = statuses.find((status) => status.key === "bg-jobs-list")?.text;
+  if (!text) return [];
+  try {
+    const jobs = (JSON.parse(text) as { jobs?: unknown }).jobs;
+    return Array.isArray(jobs)
+      ? jobs.filter(
+          (job): job is BackgroundJob =>
+            typeof job?.id === "string" &&
+            typeof job?.startedAt === "number" &&
+            typeof job?.state === "string" &&
+            typeof job?.cmd === "string",
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The bg-jobs status ("● bg 2 · 45s · !1 attention") as its own line, only while jobs run.
+ *  Hovering it lists the jobs: command, how long it runs, and whether it needs a look. */
 export function backgroundJobsBannerItem(
   statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
 ): ComposerBannerStackItem | null {
@@ -61,11 +91,34 @@ export function backgroundJobsBannerItem(
     `oldest ${secondsLabel(Number(match[2]))}`,
   ];
   if (attention > 0) parts.push(`${attention} need${attention === 1 ? "s" : ""} a look`);
+  const jobs = backgroundJobs(statuses);
+  const line = <output>{parts.join(" · ")}</output>;
   return {
     id: "pi-background-jobs",
     variant: attention > 0 ? "warning" : "default",
     icon: <TerminalIcon />,
-    title: <output>{parts.join(" · ")}</output>,
+    title:
+      jobs.length === 0 ? (
+        line
+      ) : (
+        <Tooltip>
+          <TooltipTrigger render={<span className="cursor-default">{line}</span>} />
+          <TooltipPopup side="top" className="max-w-xl">
+            <ul className="flex flex-col gap-1">
+              {jobs.map((job) => (
+                <li key={job.id} className="text-xs">
+                  <code className="break-all">{job.cmd}</code>
+                  <span className="text-muted-foreground">
+                    {" · "}
+                    {secondsLabel(Math.max(0, Math.round((Date.now() - job.startedAt) / 1000)))}
+                    {job.state === "running" ? "" : ` · ${job.state}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </TooltipPopup>
+        </Tooltip>
+      ),
   };
 }
 
