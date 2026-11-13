@@ -36,15 +36,49 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 
+/** Pi statuses not shown on the general line (devbox customization): mcp and ponytail carry no news,
+ *  bg-jobs gets its own line (backgroundJobsBannerItem). */
+const HIDDEN_EXTENSION_STATUS_KEYS = new Set(["mcp", "ponytail", "bg-jobs"]);
+
+function secondsLabel(seconds: number): string {
+  if (seconds < 90) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/** The bg-jobs status ("● bg 2 · 45s · !1 attention") as its own line, only while jobs run. */
+export function backgroundJobsBannerItem(
+  statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
+): ComposerBannerStackItem | null {
+  const text = statuses.find((status) => status.key === "bg-jobs")?.text;
+  const match = text?.match(/bg (\d+) · (\d+)s(?: · !(\d+) attention)?/);
+  if (!match) return null;
+  const running = Number(match[1]);
+  const attention = Number(match[3] ?? 0);
+  const parts = [
+    `${running} background job${running === 1 ? "" : "s"} running`,
+    `oldest ${secondsLabel(Number(match[2]))}`,
+  ];
+  if (attention > 0) parts.push(`${attention} need${attention === 1 ? "s" : ""} a look`);
+  return {
+    id: "pi-background-jobs",
+    variant: attention > 0 ? "warning" : "default",
+    icon: <TerminalIcon />,
+    title: <output>{parts.join(" · ")}</output>,
+  };
+}
+
 export function extensionStatusBannerItem(
   statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
 ): ComposerBannerStackItem | null {
-  if (statuses.length === 0) return null;
+  const shown = statuses.filter((status) => !HIDDEN_EXTENSION_STATUS_KEYS.has(status.key));
+  if (shown.length === 0) return null;
   return {
     id: "pi-extension-status",
     variant: "default",
     icon: <span>▸</span>,
-    title: <output>{`Pi · ${statuses.map((status) => status.text).join(" · ")}`}</output>,
+    title: <output>{`Pi · ${shown.map((status) => status.text).join(" · ")}`}</output>,
   };
 }
 
