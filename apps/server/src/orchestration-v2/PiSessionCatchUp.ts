@@ -67,14 +67,18 @@ function entryText(content: unknown): string {
 }
 
 /**
- * Messages on the branch from `headId` to the session's newest entry (Pi
- * resumes from the newest entry). Null when the newest entry does not descend
- * from the head, for example after the terminal rewound to an earlier point.
+ * Messages from `headId` to the newest entry (Pi resumes from the newest entry). When the terminal
+ * continued from an earlier point, the messages after the last shared entry, with `forkedFrom` set.
+ * Null when the head is unknown or nothing is shared.
  */
 export function piMessagesAfterHead(
   contents: string,
   headId: string,
-): { readonly leafId: string; readonly messages: ReadonlyArray<PiCatchUpMessage> } | null {
+): {
+  readonly leafId: string;
+  readonly messages: ReadonlyArray<PiCatchUpMessage>;
+  readonly forkedFrom?: { readonly entryId: string; readonly timestamp: string | null };
+} | null {
   const entries = new Map<string, PiEntry>();
   let newest: string | null = null;
   for (const line of contents.split("\n")) {
@@ -96,16 +100,32 @@ export function piMessagesAfterHead(
     newest = value["id"];
   }
   if (newest === null || !entries.has(headId)) return null;
+  const headAncestors = new Set<string>();
+  for (let at: string | null = headId; at !== null && !headAncestors.has(at);) {
+    headAncestors.add(at);
+    at = entries.get(at)?.parentId ?? null;
+  }
+  // Walk back from the newest entry to the head, or else to the last entry the head's history shares.
   const branch: Array<string> = [];
   const visited = new Set<string>();
   let current: string | null = newest;
-  while (current !== null && current !== headId) {
+  while (current !== null && !headAncestors.has(current)) {
     if (visited.has(current)) return null;
     visited.add(current);
     branch.push(current);
     current = entries.get(current)?.parentId ?? null;
   }
-  if (current !== headId) return null;
+  if (current === null) return null;
+  const forkedFrom =
+    current === headId
+      ? undefined
+      : {
+          entryId: current,
+          timestamp:
+            typeof entries.get(current)?.timestamp === "string"
+              ? (entries.get(current)?.timestamp as string)
+              : null,
+        };
   const messages: Array<PiCatchUpMessage> = [];
   for (const entryId of branch.toReversed()) {
     const entry = entries.get(entryId);
@@ -116,7 +136,28 @@ export function piMessagesAfterHead(
     if (text === "" || typeof entry.timestamp !== "string") continue;
     messages.push({ entryId, role: entry.role, text, createdAt: entry.timestamp });
   }
-  return { leafId: newest, messages };
+  return forkedFrom === undefined
+    ? { leafId: newest, messages }
+    : { leafId: newest, messages, forkedFrom };
+}
+
+/** The note in front of turns the terminal added on another branch than the thread's. */
+export function forkNotice(
+  forkedFrom: { readonly entryId: string; readonly timestamp: string | null },
+  first: PiCatchUpMessage,
+): PiCatchUpMessage {
+  const when =
+    forkedFrom.timestamp === null
+      ? "an earlier point"
+      : `${forkedFrom.timestamp.slice(0, 16).replace("T", " ")} UTC`;
+  return {
+    entryId: `fork-${forkedFrom.entryId}-${first.entryId}`,
+    role: "assistant",
+    text:
+      `Continued in the terminal from ${when}. The turns in this thread after that point are not ` +
+      `part of the terminal's conversation; the turns below are.`,
+    createdAt: first.createdAt,
+  };
 }
 
 /** Also used by ClaudeSessionCatchUp, with its own event prefix. */
@@ -241,6 +282,17 @@ const makeSweep = Effect.gen(function* () {
       return true;
     }
     if (result.messages.length === 0) return true;
+    const firstMessage = result.messages[0];
+    const messagesToCopy =
+      result.forkedFrom === undefined || firstMessage === undefined
+        ? result.messages
+        : [forkNotice(result.forkedFrom, firstMessage), ...result.messages];
+    if (result.forkedFrom !== undefined) {
+      yield* Effect.logInfo("Pi session continued from an earlier point; copying that branch", {
+        threadId: input.threadId,
+        forkedFrom: result.forkedFrom.entryId,
+      });
+    }
     const latestRun = yield* sql<{ readonly run_id: string }>`
       SELECT run_id FROM orchestration_v2_projection_runs
       WHERE thread_id = ${input.threadId} ORDER BY ordinal DESC LIMIT 1
@@ -248,7 +300,7 @@ const makeSweep = Effect.gen(function* () {
     const runId = latestRun[0] === undefined ? null : RunId.make(latestRun[0].run_id);
     let ordinal = yield* projections.getNextTurnItemOrdinal(input.threadId);
     const events: Array<OrchestrationV2DomainEvent> = [];
-    for (const message of result.messages) {
+    for (const message of messagesToCopy) {
       const itemId = TurnItemId.make(
         `${EVENT_PREFIX}:turn-item:${input.threadId}:${message.entryId}`,
       );

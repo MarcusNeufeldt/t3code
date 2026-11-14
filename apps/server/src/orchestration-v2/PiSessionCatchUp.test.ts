@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { piMessagesAfterHead } from "./PiSessionCatchUp.ts";
+import { forkNotice, piMessagesAfterHead } from "./PiSessionCatchUp.ts";
 
 const line = (entry: Record<string, unknown>) => JSON.stringify(entry);
 const message = (id: string, parentId: string | null, role: string, content: unknown) =>
@@ -40,9 +40,20 @@ describe("piMessagesAfterHead", () => {
     expect(piMessagesAfterHead(session, "t4")).toEqual({ leafId: "t4", messages: [] });
   });
 
-  it("refuses when the newest entry does not descend from the head", () => {
+  it("returns the branch after the shared entry when the terminal continued from an earlier point", () => {
     const branched = `${session}\n${message("b1", "a1", "user", "rewound elsewhere")}`;
-    expect(piMessagesAfterHead(branched, "a2")).toBeNull();
+    const result = piMessagesAfterHead(branched, "a2");
+    expect(result?.leafId).toBe("b1");
+    expect(result?.forkedFrom?.entryId).toBe("a1");
+    expect(result?.messages.map((m) => [m.entryId, m.text])).toEqual([["b1", "rewound elsewhere"]]);
+    const notice = forkNotice(result!.forkedFrom!, result!.messages[0]!);
+    expect(notice.role).toBe("assistant");
+    expect(notice.text).toContain("Continued in the terminal from");
+  });
+
+  it("refuses when the newest entry shares no entry with the head", () => {
+    const unrelated = `${session}\n${message("x1", null, "user", "another root")}`;
+    expect(piMessagesAfterHead(unrelated, "a2")).toBeNull();
   });
 
   it("refuses an unknown head and skips unreadable lines", () => {
